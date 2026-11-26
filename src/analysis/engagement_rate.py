@@ -58,27 +58,76 @@ def merge_posts_and_users(
 
     return merged
 
+def analyze_reaction_distribution(posts: pd.DataFrame) -> pd.DataFrame:
+    """ Analyze the distribution of each reaction type. """
+
+    reaction_columns = [
+        "likes",
+        "retweets",
+        "replies",
+        "quotes"
+    ]
+
+    # 基本統計量をまとめて計算,describe() pandasのメソッド
+    distribution = posts[reaction_columns].describe(
+        percentiles=[0.50, 0.75, 0.90, 0.95, 0.99]
+    ).T
+
+    # Calculate the proportion of posts with zero reactions
+    distribution["zero_count"] = (
+        # eq(0)で各値が0かどうか判定、.sun()で0件の投稿数を集計
+        posts[reaction_columns].eq(0).sum()
+    )
+
+    distribution["zero_ratio"] = (
+        distribution["zero_count"] / len(posts) * 100
+    )
+
+    return distribution
+
+
 def calculate_post_er(posts: pd.DataFrame) -> pd.DataFrame:
-    """ Calculate engagement rate for each post. """
+    """ Calculate engagement rate for each reaction type. """
     result = posts.copy()
 
-    engagement_columns = ["likes", "retweets", "replies", "quotes"]
-
-    result["engagement_count"] = result[engagement_columns].sum(
-        axis=1,
-        min_count=len(engagement_columns),
-    )
+    engagement_columns = {
+            "likes": "like_er",
+            "retweets": "retweet_er",
+            "replies": "reply_er",
+            "quotes": "quote_er"
+        }
 
     # フォロワー数が０または欠損している投稿はengagement_rateを計算しない
     valid_followers = (
         result["followers_count"].notna() & (result["followers_count"] > 0)
     )
 
+
+    for column, er_columns in engagement_columns.items():
+        result[er_columns] = float("nan")
+
+        valid_rows = valid_followers & result[column].notna()
+
+        result.loc[valid_rows, er_columns] = (
+            result.loc[valid_rows, column]
+            / result.loc[valid_rows, "followers_count"]
+            * 100
+        )
+
+
+    # トータルERの計算
+    result["engagement_count"] = result[
+        list(engagement_columns.keys())
+    ].sum(axis=1, min_count=4)
+
+    # 総合ER
     result["er"] = float("nan")
 
+    valid_rows = valid_followers & result["engagement_count"].notna()
+
     result.loc[valid_followers, "er"] = (
-        result.loc[valid_followers, "engagement_count"] 
-        / result.loc[valid_followers, "followers_count"]
+        result.loc[valid_rows, "engagement_count"] 
+        / result.loc[valid_rows, "followers_count"]
         * 100
     )
 
@@ -89,17 +138,32 @@ def aggregate_user_er(posts: pd.DataFrame) -> pd.DataFrame:
     valid_posts = posts.dropna(subset=["er"])
 
     user_summary = (
-        valid_posts
-        .groupby("author_id")
+        valid_posts.groupby("author_id")
         .agg(
             followers_count=("followers_count", "first"),
             post_count=("tweet_id", "count"),
+
             avg_er=("er", "mean"),
             median_er=("er", "median"),
+
+            avg_like_er=("like_er", "mean"),
+            median_like_er=("like_er", "median"),
+
+            avg_retweet_er=("retweet_er", "mean"),
+            median_retweet_er=("retweet_er", "median"),
+
+            avg_reply_er=("reply_er", "mean"),
+            median_reply_er=("reply_er", "median"),
+
+            avg_quote_er=("quote_er", "mean"),
+            median_quote_er=("quote_er", "median"),
+
             avg_likes=("likes", "mean"),
             median_likes=("likes", "median"),
+
             avg_retweets=("retweets", "mean"),
             median_retweets=("retweets", "median"),
+
             total_engagement=("engagement_count", "sum"),
         )
         .reset_index()
@@ -143,6 +207,17 @@ def main() -> None:
     print(f"Users with valid ER: {user_er['author_id'].nunique()}")
     print(f"Average ER: {post_er['er'].mean():.4f}%")
     print(f"Median ER: {post_er['er'].median():.4f}%")
+
+    # 反応指標の分布を分析
+    reaction_distribution = analyze_reaction_distribution(posts)
+    
+    reaction_distribution.to_csv(
+        OUTPUT_DIR / "reaction_distribution.csv",
+        encoding="utf-8-sig"
+    )
+    
+    print("\nReaction Distribution:")
+    print(reaction_distribution.to_string())
 
 
 
