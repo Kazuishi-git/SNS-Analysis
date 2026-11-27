@@ -62,18 +62,23 @@ class XPostCollector:
         
         """ Collect all posts for the given event. """
 
+        # 収集日ごとのIDを作成
+        collection_id = (
+            f"{event.event_id}_{event.start_time:%Y%m%d}"
+        )
+
         # Load previous state
         state = self.state.load()
 
         # Fetch posts from X API
         next_token = None
-        
-        if state and state.get("event_id") == event.event_id:
-            next_token = state.get("next_token")
-
         collected_count = 0
+        
+        if state and state.get("collection_id") == collection_id:
+            next_token = state.get("next_token")
+            collected_count = state.get("collected_count", 0)
 
-        logger.info("Start collecting event: %s", event.event_id)
+        logger.info("Start collecting : %s", collection_id)
 
         while collected_count < event.max_tweet:
 
@@ -83,16 +88,16 @@ class XPostCollector:
             # 1ページ分の投稿を取得して保存
             try: 
                 next_token, count  = self._collect_page(
-                    event,
-                    next_token,
-                    remaining_count
+                    event=event,
+                    next_token=next_token,
+                    remaining_count=remaining_count
                 )
 
             except TweepyException:
                 # API関連のエラーを記録し、上位へ伝える
                 logger.exception(
-                    "Failed to collect posts for event: %s",
-                    event.event_id
+                    "Failed to collect posts : %s",
+                    collection_id
                 )
                 raise
 
@@ -101,8 +106,9 @@ class XPostCollector:
             # whileの中に置くことにより、一つずつ保存：checkpoint
             self.state.save(
                 {
-                    "event_id": event.event_id,
+                    "collection_id": collection_id,
                     "next_token": next_token,
+                    "collected_count": collected_count,
                     "updated_at": datetime.now(UTC).replace(microsecond=0).isoformat()
                 }
             )
@@ -144,7 +150,7 @@ class XPostCollector:
         page_tweets = page_tweets[:remaining_count]
 
         self.writer.write(
-            filename=f"{event.event_id}.csv",
+            filename=f"{event.event_id}_" + f"{event.start_time:%Y%m%d}.csv",
             tweets = page_tweets,
 
         )
